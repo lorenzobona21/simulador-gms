@@ -5,6 +5,7 @@ import {
   type InvestorSubscriptionSummary
 } from "./investor-subscription-store.ts";
 import { myClientCodes, normalizeClientCode } from "../domain/client-allowlist.ts";
+import { readMonthlyReportPeriod } from "./monthly-report-period.ts";
 
 type PdfTextItem = {
   text: string;
@@ -320,7 +321,6 @@ export async function importMonthlyDetailedSubscriptionsFromPdfData(
   options: ImportOptions = {}
 ): Promise<MonthlyDetailedImportResult> {
   const dryRun = Boolean(options.dryRun);
-  const positionDate = options.positionDate;
   const allowedClientCodes = myClientCodes;
   const allowedClientCodeSet = new Set(allowedClientCodes.map(normalizeClientCode).filter(Boolean));
   const isAllowedClientCode = (value: unknown) => allowedClientCodeSet.has(normalizeClientCode(value));
@@ -330,6 +330,8 @@ export async function importMonthlyDetailedSubscriptionsFromPdfData(
   }
   const nameToCode = await buildNameToCodeMap();
   const pages = await extractPages(pdfData);
+  const { positionDate } = readMonthlyReportPeriod(pages);
+  if (options.positionDate && options.positionDate !== positionDate) throw new Error("A data informada diverge da data de posicao do extrato.");
   const parsedPages: ParsedPage[] = [];
   let currentContext: { clientName?: string; accountCode?: string; document?: string } = {};
 
@@ -414,7 +416,8 @@ export async function extractGeneralInvestorSubscriptionsFromPdfData(
   const nameToCode = await buildNameToCodeMap();
   const pages = await extractPages(pdfData);
   const syncedAt = new Date().toISOString();
-  const positionDate = options.positionDate;
+  const { positionDate } = readMonthlyReportPeriod(pages);
+  if (options.positionDate && options.positionDate !== positionDate) throw new Error("A data informada diverge da data de posicao do extrato.");
   const accounts = new Map<string, InvestorSubscriptionSummary & { document?: string; segment: "general" }>();
   let currentContext: { clientName?: string; accountCode?: string; document?: string } = {};
 

@@ -19,19 +19,6 @@ function safeUploadName(value: string) {
   return value.replace(/[^a-z0-9._-]+/gi, "-").slice(0, 90) || "extrato-mensal-detalhado.pdf";
 }
 
-function previousSaoPauloDateIso() {
-  const today = new Intl.DateTimeFormat("sv-SE", {
-    timeZone: "America/Sao_Paulo",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit"
-  }).format(new Date());
-  const [year, month, day] = today.split("-").map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  date.setUTCDate(date.getUTCDate() - 1);
-  return date.toISOString().slice(0, 10);
-}
-
 export async function POST(request: Request) {
   if (process.env.VERCEL === "1" && !canUseRemoteJsonStore()) {
     return NextResponse.json(
@@ -84,8 +71,6 @@ export async function POST(request: Request) {
     }
 
     const bytes = new Uint8Array(await file.arrayBuffer());
-    const positionDate = previousSaoPauloDateIso();
-    const referenceMonth = positionDate.slice(0, 7);
     const [previousGeneralStore, previousBonaStore] = await Promise.all([
       readGeneralInvestorSubscriptionStore().catch(() => undefined),
       readInvestorSubscriptionStore().catch(() => undefined)
@@ -102,7 +87,9 @@ export async function POST(request: Request) {
       await writeFile(uploadPath, bytes);
     }
 
-    const generalStore = await extractGeneralInvestorSubscriptionsFromPdfData(new Uint8Array(bytes), { positionDate });
+    const generalStore = await extractGeneralInvestorSubscriptionsFromPdfData(new Uint8Array(bytes));
+    const positionDate = generalStore.positionDate!;
+    const referenceMonth = positionDate.slice(0, 7);
     let result;
     if (classification) {
       const classifiedStore = buildCrmBonaStore(generalStore, classification);
