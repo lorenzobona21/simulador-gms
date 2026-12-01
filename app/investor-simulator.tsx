@@ -684,7 +684,7 @@ export function InvestorSimulator({
       const nextDate = addMonthsIso(lastDate, 1);
       return [
         ...current,
-        { id: crypto.randomUUID(), amount: "", date: nextDate > endDate ? endDate : nextDate }
+        { id: crypto.randomUUID(), amount: "", date: nextDate > projectionLimitIso() ? projectionLimitIso() : nextDate }
       ];
     });
   }
@@ -1053,7 +1053,7 @@ export function InvestorSimulator({
                   type="date"
                   lang="pt-BR"
                   min={startDate}
-                  max={endDate}
+                  max={projectionLimitIso()}
                   value={firstContributionDate}
                   onChange={event => setFirstContributionDate(event.target.value)}
                 />
@@ -1081,7 +1081,7 @@ export function InvestorSimulator({
                     type="date"
                     lang="pt-BR"
                     min={startDate}
-                    max={endDate}
+                    max={projectionLimitIso()}
                     value={item.date}
                     onChange={event => updateExtraContribution(item.id, { date: event.target.value })}
                   />
@@ -1109,7 +1109,10 @@ export function InvestorSimulator({
             )}
             {ignoredContributions.length > 0 && (
               <span className="form-error">
-                {ignoredContributions.length === 1 ? "1 aporte está" : `${ignoredContributions.length} aportes estão`} fora do período entre a data de aplicação e o vencimento e não {ignoredContributions.length === 1 ? "entra" : "entram"} no cálculo.
+                {ignoredContributions.length === 1 ? "1 aporte está" : `${ignoredContributions.length} aportes estão`} fora do período da simulação e não {ignoredContributions.length === 1 ? "entra" : "entram"} no cálculo.{" "}
+                {ignoredContributions.some(item => item.date > endDate)
+                  ? "Ajuste a data de vencimento para depois do último aporte."
+                  : "A data do aporte precisa ser igual ou posterior à data de aplicação."}
               </span>
             )}
           </div>
