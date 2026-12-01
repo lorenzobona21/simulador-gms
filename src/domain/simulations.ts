@@ -4,12 +4,18 @@ export type RateChange = {
   rate: number;
 };
 
+export type ScheduledContribution = {
+  date: string;
+  amount: number;
+};
+
 export type SimulationInput = {
   id: string;
   clientId: string;
   title: string;
   sourceBalance: number;
   additionalContribution: number;
+  scheduledContributions?: ScheduledContribution[];
   cdiPercentage: number;
   startDate: string;
   endDate: string;
@@ -23,6 +29,7 @@ export type MonthlyResult = {
   closing: number;
   cdi: number;
   grossRate: number;
+  contribution?: number;
 };
 
 export type SimulationResult = {
@@ -54,6 +61,7 @@ export type PortfolioSimulationInput = {
   existingSubscriptions: SubscriptionProjectionInput[];
   additionalContribution: number;
   additionalContributionCdiPercentage: number;
+  scheduledContributions?: ScheduledContribution[];
   startDate: string;
   endDate: string;
   status: "draft" | "sent" | "approved";
@@ -73,6 +81,8 @@ export type PortfolioSimulationResult = SimulationResult & {
   existingGrossIncome: number;
   additionalContributionGrossBalance: number;
   additionalContributionGrossIncome: number;
+  scheduledContributionsGrossBalance: number;
+  scheduledContributionsGrossIncome: number;
   weightedCdiPercentage: number;
 };
 
@@ -273,17 +283,80 @@ export function weightedAverageCdiPercentage(subscriptions: SubscriptionProjecti
   );
 }
 
+/**
+ * Aportes programados válidos: valor positivo e data dentro do período (início até vencimento).
+ * Aportes fora do período são ignorados pelo cálculo; a tela avisa o usuário.
+ */
+export function validScheduledContributions(
+  contributions: ScheduledContribution[] | undefined,
+  startDate: string,
+  endDate: string
+) {
+  return (contributions ?? [])
+    .filter(item => item.amount > 0 && /^\d{4}-\d{2}-\d{2}$/.test(item.date) && item.date >= startDate && item.date <= endDate)
+    .sort((first, second) => first.date.localeCompare(second.date));
+}
+
+/**
+ * Base de capital ponderada pelo tempo (método de Dietz): cada aporte programado conta
+ * na proporção dos dias úteis em que ficou aplicado. Sem aportes programados, é o valor inicial.
+ */
+function timeWeightedBase(
+  initialAmount: number,
+  contributions: ScheduledContribution[],
+  start: Date,
+  end: Date,
+  cdiChanges: RateChange[]
+) {
+  const totalBusinessDays = projectAmount(1, 100, start, end, cdiChanges).businessDays;
+  if (totalBusinessDays <= 0) return initialAmount + contributions.reduce((sum, item) => sum + item.amount, 0);
+
+  return contributions.reduce((sum, item) => {
+    const remaining = projectAmount(1, 100, parseDate(item.date), end, cdiChanges).businessDays;
+    return sum + item.amount * (remaining / totalBusinessDays);
+  }, initialAmount);
+}
+
+function projectScheduledContributions(
+  contributions: ScheduledContribution[],
+  cdiPercentage: number,
+  end: Date,
+  cdiChanges: RateChange[]
+) {
+  return contributions.map(item => {
+    const projected = projectAmount(item.amount, cdiPercentage, parseDate(item.date), end, cdiChanges);
+    const taxRate = incomeTaxRate(elapsedCalendarDays(parseDate(item.date), end));
+    return {
+      ...item,
+      grossBalance: projected.balance,
+      grossIncome: projected.income,
+      incomeTax: projected.income * taxRate
+    };
+  });
+}
+
 export function simulateInvestment(input: SimulationInput, cdiChanges = cdiCurve): SimulationResult {
   const start = parseDate(input.startDate);
   const end = parseDate(input.endDate);
   const initialAmount = input.sourceBalance + input.additionalContribution;
+  const scheduled = validScheduledContributions(input.scheduledContributions, input.startDate, input.endDate);
+  const scheduledByDate = new Map<string, number>();
+  for (const item of scheduled) scheduledByDate.set(item.date, (scheduledByDate.get(item.date) ?? 0) + item.amount);
+  const scheduledTotal = scheduled.reduce((sum, item) => sum + item.amount, 0);
+  const totalInvested = initialAmount + scheduledTotal;
   let balance = initialAmount;
   let businessDays = 0;
   let cursor = new Date(start);
   let currentMonth = cursor.getMonth();
   let monthOpening = balance;
   let monthIncome = 0;
+  let monthContribution = 0;
   const monthly: MonthlyResult[] = [];
+
+  function monthRate() {
+    const base = monthOpening + monthContribution;
+    return base > 0 ? monthIncome / base : 0;
+  }
 
   function rateAt(date: Date) {
     const dateKey = isoDate(date);
@@ -303,11 +376,19 @@ export function simulateInvestment(input: SimulationInput, cdiChanges = cdiCurve
         income: monthIncome,
         closing: balance,
         cdi: rateAt(new Date(cursor.getFullYear(), currentMonth + 1, 0, 12)),
-        grossRate: monthOpening > 0 ? monthIncome / monthOpening : 0
+        grossRate: monthRate(),
+        contribution: monthContribution
       });
       currentMonth = month;
       monthOpening = balance;
       monthIncome = 0;
+      monthContribution = 0;
+    }
+
+    const contributionToday = scheduledByDate.get(isoDate(cursor));
+    if (contributionToday) {
+      balance += contributionToday;
+      monthContribution += contributionToday;
     }
 
     if (isBusinessDay(cursor)) {
@@ -328,16 +409,32 @@ export function simulateInvestment(input: SimulationInput, cdiChanges = cdiCurve
     income: monthIncome,
     closing: balance,
     cdi: rateAt(end),
-    grossRate: monthOpening > 0 ? monthIncome / monthOpening : 0
+    grossRate: monthRate(),
+    contribution: monthContribution
   });
 
   const elapsedDays = elapsedCalendarDays(start, end);
-  const grossIncome = balance - initialAmount;
-  const taxRate = incomeTaxRate(elapsedDays);
-  const incomeTax = grossIncome * taxRate;
+  const grossIncome = balance - totalInvested;
+  let incomeTax: number;
+  let taxRate: number;
+
+  if (scheduled.length) {
+    // IR regressivo contado a partir da data de cada aporte.
+    const initialIncome = projectAmount(initialAmount, input.cdiPercentage, start, end, cdiChanges).income;
+    const scheduledProjection = projectScheduledContributions(scheduled, input.cdiPercentage, end, cdiChanges);
+    incomeTax =
+      initialIncome * incomeTaxRate(elapsedDays) +
+      scheduledProjection.reduce((sum, item) => sum + item.incomeTax, 0);
+    taxRate = grossIncome > 0 ? incomeTax / grossIncome : incomeTaxRate(elapsedDays);
+  } else {
+    taxRate = incomeTaxRate(elapsedDays);
+    incomeTax = grossIncome * taxRate;
+  }
+
   const netIncome = grossIncome - incomeTax;
-  const grossRate = initialAmount > 0 ? grossIncome / initialAmount : 0;
-  const netRate = initialAmount > 0 ? netIncome / initialAmount : 0;
+  const rateBase = scheduled.length ? timeWeightedBase(initialAmount, scheduled, start, end, cdiChanges) : initialAmount;
+  const grossRate = rateBase > 0 ? grossIncome / rateBase : 0;
+  const netRate = rateBase > 0 ? netIncome / rateBase : 0;
 
   return {
     grossBalance: balance,
@@ -346,7 +443,7 @@ export function simulateInvestment(input: SimulationInput, cdiChanges = cdiCurve
     netIncome,
     netBalance: balance - incomeTax,
     grossRate,
-    annualizedGrossRate: initialAmount > 0 ? Math.pow(1 + grossRate, 365 / elapsedDays) - 1 : 0,
+    annualizedGrossRate: rateBase > 0 ? Math.pow(1 + grossRate, 365 / elapsedDays) - 1 : 0,
     netRate,
     taxRate,
     businessDays,
@@ -364,13 +461,16 @@ export function simulatePortfolioInvestment(
   const activeSubscriptions = input.existingSubscriptions.filter(subscription => subscription.currentValue > 0);
   const initialExistingAmount = activeSubscriptions.reduce((sum, subscription) => sum + subscription.currentValue, 0);
   const initialAmount = initialExistingAmount + input.additionalContribution;
+  const scheduled = validScheduledContributions(input.scheduledContributions, input.startDate, input.endDate);
+  const scheduledTotal = scheduled.reduce((sum, item) => sum + item.amount, 0);
+  const totalInvested = initialAmount + scheduledTotal;
   const weightedCdiPercentage =
-    initialAmount > 0
+    totalInvested > 0
       ? (activeSubscriptions.reduce(
           (sum, subscription) => sum + subscription.currentValue * subscription.cdiPercentage,
-          input.additionalContribution * input.additionalContributionCdiPercentage
+          (input.additionalContribution + scheduledTotal) * input.additionalContributionCdiPercentage
         ) /
-          initialAmount)
+          totalInvested)
       : 0;
   const elapsedDays = elapsedCalendarDays(start, end);
 
@@ -398,13 +498,24 @@ export function simulatePortfolioInvestment(
     cdiChanges
   );
 
+  const scheduledProjection = projectScheduledContributions(
+    scheduled,
+    input.additionalContributionCdiPercentage,
+    end,
+    cdiChanges
+  );
+  const scheduledGrossBalance = scheduledProjection.reduce((sum, item) => sum + item.grossBalance, 0);
+  const scheduledGrossIncome = scheduledProjection.reduce((sum, item) => sum + item.grossIncome, 0);
+  const scheduledIncomeTax = scheduledProjection.reduce((sum, item) => sum + item.incomeTax, 0);
+
   const existingGrossBalance = existingSubscriptions.reduce((sum, subscription) => sum + subscription.grossBalance, 0);
   const existingGrossIncome = existingSubscriptions.reduce((sum, subscription) => sum + subscription.grossIncome, 0);
-  const grossBalance = existingGrossBalance + contributionProjection.balance;
-  const grossIncome = existingGrossIncome + contributionProjection.income;
+  const grossBalance = existingGrossBalance + contributionProjection.balance + scheduledGrossBalance;
+  const grossIncome = existingGrossIncome + contributionProjection.income + scheduledGrossIncome;
   const contributionIncomeTax = contributionProjection.income * incomeTaxRate(elapsedDays);
   const existingIncomeTax = existingSubscriptions.reduce((sum, subscription) => sum + subscription.incomeTax, 0);
-  const incomeTax = existingIncomeTax + contributionIncomeTax;
+  const incomeTax = existingIncomeTax + contributionIncomeTax + scheduledIncomeTax;
+  const rateBase = scheduled.length ? timeWeightedBase(initialAmount, scheduled, start, end, cdiChanges) : initialAmount;
   const taxRate = grossIncome > 0 ? incomeTax / grossIncome : 0;
   const netIncome = grossIncome - incomeTax;
 
@@ -414,6 +525,7 @@ export function simulatePortfolioInvestment(
     title: input.title,
     sourceBalance: initialExistingAmount,
     additionalContribution: input.additionalContribution,
+    scheduledContributions: scheduled,
     cdiPercentage: weightedCdiPercentage,
     startDate: input.startDate,
     endDate: input.endDate,
@@ -427,9 +539,9 @@ export function simulatePortfolioInvestment(
     incomeTax,
     netIncome,
     netBalance: grossBalance - incomeTax,
-    grossRate: initialAmount > 0 ? grossIncome / initialAmount : 0,
-    annualizedGrossRate: initialAmount > 0 ? Math.pow(1 + grossIncome / initialAmount, 365 / elapsedDays) - 1 : 0,
-    netRate: initialAmount > 0 ? netIncome / initialAmount : 0,
+    grossRate: rateBase > 0 ? grossIncome / rateBase : 0,
+    annualizedGrossRate: rateBase > 0 ? Math.pow(1 + grossIncome / rateBase, 365 / elapsedDays) - 1 : 0,
+    netRate: rateBase > 0 ? netIncome / rateBase : 0,
     taxRate,
     businessDays: projectAmount(1, 100, start, end, cdiChanges).businessDays,
     elapsedDays,
@@ -439,6 +551,8 @@ export function simulatePortfolioInvestment(
     existingGrossIncome,
     additionalContributionGrossBalance: contributionProjection.balance,
     additionalContributionGrossIncome: contributionProjection.income,
+    scheduledContributionsGrossBalance: scheduledGrossBalance,
+    scheduledContributionsGrossIncome: scheduledGrossIncome,
     weightedCdiPercentage
   };
 }

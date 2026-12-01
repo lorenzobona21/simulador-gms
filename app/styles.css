@@ -726,6 +726,48 @@ dt {
   text-align: right;
 }
 
+.extra-contributions {
+  display: grid;
+  gap: 10px;
+}
+
+.extra-contribution-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px;
+  align-items: end;
+  gap: 8px;
+}
+
+.extra-contribution-remove {
+  width: 32px;
+  height: 38px;
+  border: 1px solid #cbdcd7;
+  border-radius: 8px;
+  color: #8a4b3c;
+  background: #fff;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.extra-contribution-remove:hover {
+  border-color: #c9826f;
+  background: #fff4f1;
+}
+
+.button.add-contribution {
+  justify-self: start;
+  min-height: 34px;
+  border-style: dashed;
+  font-size: 12px;
+}
+
+.extra-contributions-hint {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
 .curve-editor {
   margin-top: 2px;
   border-top: 1px solid #e7eeeb;

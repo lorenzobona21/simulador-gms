@@ -9,9 +9,11 @@ import {
   cdiCurve as projectedCdiCurve,
   simulateInvestment,
   simulatePortfolioInvestment,
+  validScheduledContributions,
   weightedAverageCdiPercentage,
   type PortfolioSimulationResult,
   type RateChange,
+  type ScheduledContribution,
   type SimulationInput,
   type SubscriptionProjectionInput
 } from "@/src/domain/simulations";
@@ -30,6 +32,12 @@ export type InvestorOption = {
   hasDailyPosition?: boolean;
   hasDetailedStatement?: boolean;
   weightedCdiPercentage?: number;
+};
+
+type ExtraContributionDraft = {
+  id: string;
+  amount: string;
+  date: string;
 };
 
 type InvestorSimulatorProps = {
@@ -102,6 +110,22 @@ function parseBrDateToIso(value: string) {
   ].join("-");
 }
 
+function addMonthsIso(value: string, monthsToAdd: number) {
+  const [year, month, day] = value.split("-").map(Number);
+  if (!year || !month || !day) return value;
+  const target = new Date(year, month - 1 + monthsToAdd, 1, 12);
+  const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+  return [
+    String(target.getFullYear()).padStart(4, "0"),
+    String(target.getMonth() + 1).padStart(2, "0"),
+    String(Math.min(day, lastDay)).padStart(2, "0")
+  ].join("-");
+}
+
+function formatAmountInput(value: number) {
+  return String(value).replace(".", ",");
+}
+
 function parseAmount(value: string) {
   return Number(value.replace(/\./g, "").replace(",", ".")) || 0;
 }
@@ -164,6 +188,7 @@ export function InvestorSimulator({
   const [prospectName, setProspectName] = useState("");
   const [manualBalance, setManualBalance] = useState("");
   const [additionalContribution, setAdditionalContribution] = useState("0");
+  const [extraContributions, setExtraContributions] = useState<ExtraContributionDraft[]>([]);
   const [cdiPercentage, setCdiPercentage] = useState("160");
   const [cdiCurveValues, setCdiCurveValues] = useState(projectedCdiCurve.map(change => formatRateInput(change.rate)));
   const [startDateText, setStartDateText] = useState(formatIsoDateBr(todayIso()));
@@ -293,7 +318,21 @@ export function InvestorSimulator({
       : dailyPositionBalance
     : parseAmount(manualBalance);
   const contribution = parseAmount(isProspect ? manualBalance : additionalContribution);
-  const baseAmount = sourceBalance + contribution;
+  const scheduledContributions: ScheduledContribution[] = extraContributions.map(item => ({
+    date: item.date,
+    amount: parseAmount(item.amount)
+  }));
+  const appliedScheduledContributions = validScheduledContributions(scheduledContributions, startDate, endDate);
+  const scheduledTotal = appliedScheduledContributions.reduce((sum, item) => sum + item.amount, 0);
+  const hasScheduledContributions = appliedScheduledContributions.length > 0;
+  const ignoredContributions = scheduledContributions.filter(
+    item => item.amount > 0 && (!item.date || item.date < startDate || item.date > endDate)
+  );
+  const totalNewContributions = contribution + scheduledTotal;
+  const contributionCount = (contribution > 0 ? 1 : 0) + appliedScheduledContributions.length;
+  const contributionCountLabel = `${contributionCount} ${contributionCount === 1 ? "aporte" : "aportes"} no período`;
+  const initialAmount = sourceBalance + contribution;
+  const baseAmount = initialAmount + scheduledTotal;
   const portfolioWeightedCdi = isProspect ? undefined : selectedInvestor?.weightedCdiPercentage;
   const cdiCurve: RateChange[] = projectedCdiCurve.map((change, index) => ({
     ...change,
@@ -309,6 +348,7 @@ export function InvestorSimulator({
         existingSubscriptions: detailedSubscriptions,
         additionalContribution: contribution,
         additionalContributionCdiPercentage: Number(cdiPercentage) || 0,
+        scheduledContributions: appliedScheduledContributions,
         startDate,
         endDate,
         status: "draft"
@@ -321,6 +361,7 @@ export function InvestorSimulator({
       title: "Simulação interna",
       sourceBalance,
       additionalContribution: contribution,
+      scheduledContributions: appliedScheduledContributions,
       cdiPercentage: Number(cdiPercentage) || 0,
       startDate,
       endDate,
@@ -335,12 +376,13 @@ export function InvestorSimulator({
     selectedClientId,
     sourceBalance,
     contribution,
+    extraContributions,
     cdiPercentage,
     startDate,
     endDate
   ]);
   const chartValues = simulation.monthly.map(month => month.closing);
-  const minChartValue = Math.min(baseAmount, ...chartValues);
+  const minChartValue = Math.min(initialAmount, ...chartValues);
   const maxChartValue = Math.max(baseAmount, ...chartValues, 1);
   const chartRange = Math.max(maxChartValue - minChartValue, 1);
   const combinedWeightedCdi =
@@ -348,7 +390,7 @@ export function InvestorSimulator({
       ? (simulation as PortfolioSimulationResult).weightedCdiPercentage
       : weightedAverageCdiPercentage([
           { subscriptionId: "saldo", currentValue: sourceBalance, cdiPercentage: Number(cdiPercentage) || 0 },
-          { subscriptionId: "aporte", currentValue: contribution, cdiPercentage: Number(cdiPercentage) || 0 }
+          { subscriptionId: "aporte", currentValue: totalNewContributions, cdiPercentage: Number(cdiPercentage) || 0 }
         ]);
   const averageMonthlyGrossRate = averageMonthlyRateInPeriod(simulation.grossRate, startDate, endDate);
   const sortedSavedSimulations = useMemo(
@@ -379,6 +421,7 @@ export function InvestorSimulator({
       personType: crmContext.personType || undefined,
       sourceBalance,
       additionalContribution: contribution,
+      scheduledContributions: hasScheduledContributions ? appliedScheduledContributions : undefined,
       cdiPercentage: Number(cdiPercentage) || 0,
       startDate,
       endDate,
@@ -417,6 +460,13 @@ export function InvestorSimulator({
     setProspectName(record.simulationMode === "prospect" ? record.clientName : "");
     setManualBalance(record.simulationMode === "prospect" ? String(record.additionalContribution).replace(".", ",") : String(record.sourceBalance).replace(".", ","));
     setAdditionalContribution(String(record.additionalContribution).replace(".", ","));
+    setExtraContributions(
+      (record.scheduledContributions ?? []).map(item => ({
+        id: crypto.randomUUID(),
+        amount: formatAmountInput(item.amount),
+        date: item.date
+      }))
+    );
     setCdiPercentage(String(record.cdiPercentage).replace(".", ","));
     setStartDateText(formatIsoDateBr(record.startDate));
     setEndDateText(formatIsoDateBr(record.endDate));
@@ -458,6 +508,7 @@ export function InvestorSimulator({
           sourceBalance,
           dailyPositionBalance: !isProspect && selectedInvestor?.hasDailyPosition ? dailyPositionBalance : undefined,
           additionalContribution: contribution,
+          scheduledContributions: appliedScheduledContributions,
           baseAmount,
           grossBalance: simulation.grossBalance,
           grossIncome: simulation.grossIncome,
@@ -501,7 +552,8 @@ export function InvestorSimulator({
             amount: baseAmount,
             baseAmount,
             sourceBalance,
-            additionalContribution: contribution,
+            additionalContribution: totalNewContributions,
+            scheduledContributions: appliedScheduledContributions,
             cdiAnnualRate: cdiCurve[0]?.rate ?? 0,
             productAnnualRate: simulation.annualizedGrossRate,
             annualizedGrossRate: simulation.annualizedGrossRate,
@@ -600,6 +652,32 @@ export function InvestorSimulator({
     }
   }
 
+  function addExtraContribution() {
+    setExtraContributions(current => {
+      const lastDate = current.at(-1)?.date || startDate;
+      const nextDate = addMonthsIso(lastDate, 1);
+      return [
+        ...current,
+        { id: crypto.randomUUID(), amount: "", date: nextDate > endDate ? endDate : nextDate }
+      ];
+    });
+  }
+
+  function updateExtraContribution(id: string, changes: Partial<ExtraContributionDraft>) {
+    setExtraContributions(current => current.map(item => (item.id === id ? { ...item, ...changes } : item)));
+  }
+
+  function removeExtraContribution(id: string) {
+    setExtraContributions(current => current.filter(item => item.id !== id));
+  }
+
+  function recordTotalContribution(record: SimulationHistoryRecord) {
+    return (
+      record.additionalContribution +
+      (record.scheduledContributions ?? []).reduce((sum, item) => sum + item.amount, 0)
+    );
+  }
+
   function resetScenario() {
     setSimulationMode(investors.length ? "bonas" : "general");
     setSelectedClientId(investors[0]?.clientId ?? generalInvestors[0]?.clientId ?? "");
@@ -608,6 +686,7 @@ export function InvestorSimulator({
     setProspectName("");
     setManualBalance("");
     setAdditionalContribution("0");
+    setExtraContributions([]);
     setCdiPercentage("160");
     setCdiCurveValues(projectedCdiCurve.map(change => formatRateInput(change.rate)));
     setStartDateText(formatIsoDateBr(todayIso()));
@@ -681,7 +760,7 @@ export function InvestorSimulator({
                     <span>{record.simulationMode === "bonas" ? "Cliente Bona" : record.simulationMode === "general" ? "Cliente Geral" : "Potencial"}</span>
                     <h4>{record.clientName}</h4>
                     <dl>
-                      <div><dt>Aporte</dt><dd>{money.format(record.additionalContribution)}</dd></div>
+                      <div><dt>Aporte</dt><dd>{money.format(recordTotalContribution(record))}</dd></div>
                       <div><dt>Taxa</dt><dd>{percent.format(record.cdiPercentage)}% CDI</dd></div>
                       <div><dt>Vencimento</dt><dd>{formatIsoDateBr(record.endDate)}</dd></div>
                       <div><dt>Saldo bruto</dt><dd>{money.format(record.grossBalance)}</dd></div>
@@ -732,7 +811,7 @@ export function InvestorSimulator({
                         <span>{record.accountCode || "Potencial cliente"}</span>
                       </td>
                       <td>{record.simulationMode === "bonas" ? "Cliente Bona" : record.simulationMode === "general" ? "Cliente Geral" : "Potencial"}</td>
-                      <td>{money.format(record.additionalContribution)}</td>
+                      <td>{money.format(recordTotalContribution(record))}</td>
                       <td>{percent.format(record.cdiPercentage)}% CDI</td>
                       <td>{formatIsoDateBr(record.endDate)}</td>
                       <td>{money.format(record.grossBalance)}</td>
@@ -940,6 +1019,57 @@ export function InvestorSimulator({
             </div>
           </label>}
 
+          <div className="extra-contributions">
+            {extraContributions.map((item, index) => (
+              <div className="extra-contribution-row" key={item.id}>
+                <label>
+                  <span>{index + 2}º aporte</span>
+                  <div className="input-shell">
+                    <small>R$</small>
+                    <input
+                      value={item.amount}
+                      placeholder="0,00"
+                      onChange={event => updateExtraContribution(item.id, { amount: event.target.value })}
+                    />
+                  </div>
+                </label>
+                <label>
+                  <span>Data do aporte</span>
+                  <input
+                    type="date"
+                    lang="pt-BR"
+                    min={startDate}
+                    max={endDate}
+                    value={item.date}
+                    onChange={event => updateExtraContribution(item.id, { date: event.target.value })}
+                  />
+                </label>
+                <button
+                  className="extra-contribution-remove"
+                  type="button"
+                  aria-label={`Remover ${index + 2}º aporte`}
+                  title="Remover aporte"
+                  onClick={() => removeExtraContribution(item.id)}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+            <button className="button secondary add-contribution" type="button" onClick={addExtraContribution}>
+              + Adicionar outro aporte
+            </button>
+            {extraContributions.length > 0 && (
+              <small className="extra-contributions-hint">
+                O 1º aporte entra na data de aplicação. Cada aporte adicional rende a partir da própria data, com IR contado desde ela.
+              </small>
+            )}
+            {ignoredContributions.length > 0 && (
+              <span className="form-error">
+                {ignoredContributions.length === 1 ? "1 aporte está" : `${ignoredContributions.length} aportes estão`} fora do período entre a data de aplicação e o vencimento e não {ignoredContributions.length === 1 ? "entra" : "entram"} no cálculo.
+              </span>
+            )}
+          </div>
+
           <div className="form-row">
           <label>
             <span>Rentabilidade contratada</span>
@@ -1072,8 +1202,9 @@ export function InvestorSimulator({
           <section className={`proposal-metrics ${isProspect ? "proposal-metrics-prospect" : "proposal-metrics-base"}`}>
             {isProspect ? (
               <div>
-                <span>Novo aporte</span>
-                <strong>{money.format(contribution)}</strong>
+                <span>{hasScheduledContributions ? "Aportes" : "Novo aporte"}</span>
+                <strong>{money.format(totalNewContributions)}</strong>
+                {hasScheduledContributions && <small>{contributionCountLabel}</small>}
               </div>
             ) : (
               <>
@@ -1082,8 +1213,9 @@ export function InvestorSimulator({
                   <strong>{money.format(sourceBalance)}</strong>
                 </div>
                 <div>
-                  <span>Novo aporte</span>
-                  <strong>{money.format(contribution)}</strong>
+                  <span>{hasScheduledContributions ? "Novos aportes" : "Novo aporte"}</span>
+                  <strong>{money.format(totalNewContributions)}</strong>
+                  {hasScheduledContributions && <small>{contributionCountLabel}</small>}
                 </div>
               </>
             )}
@@ -1147,6 +1279,7 @@ export function InvestorSimulator({
                       <th>Mês</th>
                       <th>CDI a.a.</th>
                       <th>Rentab. mês</th>
+                      {hasScheduledContributions && <th>Aporte</th>}
                       <th>Rendimento</th>
                       <th>Saldo final</th>
                     </tr>
@@ -1157,6 +1290,9 @@ export function InvestorSimulator({
                         <td>{month.month}</td>
                         <td>{percent.format(month.cdi)}%</td>
                         <td>{percent.format(month.grossRate * 100)}%</td>
+                        {hasScheduledContributions && (
+                          <td>{month.contribution ? money.format(month.contribution) : "—"}</td>
+                        )}
                         <td>{money.format(month.income)}</td>
                         <td>{money.format(month.closing)}</td>
                       </tr>
@@ -1181,8 +1317,14 @@ export function InvestorSimulator({
                   <dt>CDI médio ponderado</dt>
                   <dd>{percent.format(combinedWeightedCdi)}% do CDI</dd>
                 </div>
+                {appliedScheduledContributions.map((item, index) => (
+                  <div key={`${item.date}-${index}`}>
+                    <dt>Aporte em {formatIsoDateBr(item.date)}</dt>
+                    <dd>{money.format(item.amount)}</dd>
+                  </div>
+                ))}
                 <div>
-                  <dt>Base aplicada</dt>
+                  <dt>{hasScheduledContributions ? "Total aplicado" : "Base aplicada"}</dt>
                   <dd>{money.format(baseAmount)}</dd>
                 </div>
                 <div>

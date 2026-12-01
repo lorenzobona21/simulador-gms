@@ -10,6 +10,7 @@ type SimulationPdfMonthly = {
   grossRate: number;
   cdi: number;
   closing: number;
+  contribution?: number;
 };
 
 type SimulationPdfRateChange = {
@@ -28,6 +29,7 @@ export type SimulationPdfPayload = {
   sourceBalance: number;
   dailyPositionBalance?: number;
   additionalContribution: number;
+  scheduledContributions?: { date: string; amount: number }[];
   baseAmount: number;
   grossBalance?: number;
   grossIncome: number;
@@ -321,8 +323,8 @@ function buildPageContent(payload: SimulationPdfPayload, hasLogo: boolean) {
       fillRgb(23, 35, 31),
       textLine(24, metricsTop - 14, "Saldo bruto atual", 7),
       textLine(24, metricsTop - 30, money.format(payload.sourceBalance), 12, "F2"),
-      textLine(24, metricsTop - 76, "Novo aporte", 7),
-      textLine(24, metricsTop - 92, money.format(payload.additionalContribution), 12, "F2"),
+      textLine(24, metricsTop - 76, scheduledContributionsOf(payload).length ? "Novos aportes" : "Novo aporte", 7),
+      textLine(24, metricsTop - 92, money.format(totalNewContributions(payload)), 12, "F2"),
       fillRgb(109, 123, 117),
       textLine(24, metricsTop - 108, `Base aplicada ${money.format(payload.baseAmount)}`, 7),
       fillRgb(23, 35, 31),
@@ -529,6 +531,14 @@ function formatMoneyCompact(value: number) {
   return money.format(value).replace(",00", "");
 }
 
+function scheduledContributionsOf(payload: SimulationPdfPayload) {
+  return (payload.scheduledContributions ?? []).filter(item => item.amount > 0);
+}
+
+function totalNewContributions(payload: SimulationPdfPayload) {
+  return payload.additionalContribution + scheduledContributionsOf(payload).reduce((sum, item) => sum + item.amount, 0);
+}
+
 function fileDataUri(path: string, mimeType: string) {
   if (!existsSync(path)) return "";
   return `data:${mimeType};base64,${readFileSync(path).toString("base64")}`;
@@ -557,11 +567,19 @@ export function buildSimulationPdfHtml(payload: SimulationPdfPayload) {
   const dmSans800 = fileDataUri(join(process.cwd(), "public", "fonts", "dm-sans-800.ttf"), "font/ttf");
   const playfair600 = fileDataUri(join(process.cwd(), "public", "fonts", "playfair-display-600.ttf"), "font/ttf");
   const playfair700 = fileDataUri(join(process.cwd(), "public", "fonts", "playfair-display-700.ttf"), "font/ttf");
+  const scheduled = scheduledContributionsOf(payload);
+  const hasScheduled = scheduled.length > 0;
+  const contributionCount = (payload.additionalContribution > 0 ? 1 : 0) + scheduled.length;
+  const contributionNote = hasScheduled
+    ? `<small>${contributionCount} ${contributionCount === 1 ? "aporte" : "aportes"} no período</small>`
+    : "";
+  const newContributionLabel = hasScheduled ? (payload.isProspect ? "Aportes" : "Novos aportes") : "Novo aporte";
+  const newContributionMetric = `<div class="metric"><span>${newContributionLabel}</span><strong>${escapeHtml(money.format(totalNewContributions(payload)))}</strong>${contributionNote}</div>`;
   const capitalMetrics = payload.isProspect
-    ? `<div class="metric"><span>Novo aporte</span><strong>${escapeHtml(money.format(payload.additionalContribution))}</strong></div>`
+    ? newContributionMetric
     : `
       <div class="metric"><span>Saldo bruto atual</span><strong>${escapeHtml(money.format(payload.sourceBalance))}</strong></div>
-      <div class="metric"><span>Novo aporte</span><strong>${escapeHtml(money.format(payload.additionalContribution))}</strong></div>`;
+      ${newContributionMetric}`;
 
   const chartRows = monthlyRows
     .map((row, index) => {
@@ -605,7 +623,7 @@ export function buildSimulationPdfHtml(payload: SimulationPdfPayload) {
     .map(
       column => `
         <table>
-          <thead><tr><th>Mês</th><th>CDI</th><th>Rent.</th><th>Rend.</th><th>Saldo</th></tr></thead>
+          <thead><tr><th>Mês</th><th>CDI</th><th>Rent.</th>${hasScheduled ? "<th>Aporte</th>" : ""}<th>Rend.</th><th>Saldo</th></tr></thead>
           <tbody>${column
             .map(
               row => `
@@ -613,6 +631,7 @@ export function buildSimulationPdfHtml(payload: SimulationPdfPayload) {
                   <td>${escapeHtml(row.month)}</td>
                   <td>${escapeHtml(formatPercent(row.cdi))}</td>
                   <td>${escapeHtml(formatPercent(row.grossRate * 100))}</td>
+                  ${hasScheduled ? `<td>${row.contribution ? escapeHtml(money.format(row.contribution)) : "—"}</td>` : ""}
                   <td>${escapeHtml(money.format(row.income))}</td>
                   <td><strong>${escapeHtml(money.format(row.closing))}</strong></td>
                 </tr>`
@@ -626,6 +645,7 @@ export function buildSimulationPdfHtml(payload: SimulationPdfPayload) {
     ["Aplicação", formatIsoDateBr(payload.startDate)],
     ["Vencimento", formatIsoDateBr(payload.endDate)],
     ["Prazo", `${elapsedDays} dias corridos`],
+    ...scheduled.map(item => [`Aporte em ${formatIsoDateBr(item.date)}`, money.format(item.amount)]),
     ["CDI médio ponderado", `${cdiLabel} do CDI`],
     ["Tributação", "IR regressivo"],
     ["Liquidez indicativa", "D+1"]
@@ -765,14 +785,15 @@ export function buildSimulationPdfHtml(payload: SimulationPdfPayload) {
     .monthly-columns { display: grid; grid-template-columns: repeat(${monthlyTableColumns.length}, minmax(0, 1fr)); gap: 3mm; }
     .monthly-columns table { margin-top: 1.5mm; table-layout: fixed; }
     .monthly-columns th, .monthly-columns td { font-size: ${monthlyTableColumns.length > 1 ? "5.8px" : "7px"}; padding: ${monthlyTableColumns.length > 1 ? "1.4px 0" : "2px 0"}; }
-    .monthly-columns th:nth-child(1), .monthly-columns td:nth-child(1) { width: 9%; }
-    .monthly-columns th:nth-child(2), .monthly-columns td:nth-child(2) { width: 13%; }
-    .monthly-columns th:nth-child(3), .monthly-columns td:nth-child(3) { width: 13%; }
-    .monthly-columns th:nth-child(4), .monthly-columns td:nth-child(4) { width: 29%; }
-    .monthly-columns th:nth-child(5), .monthly-columns td:nth-child(5) { width: 36%; }
+    ${(hasScheduled ? [8, 11, 10, 21, 22, 28] : [9, 13, 13, 29, 36])
+      .map(
+        (width, index) =>
+          `.monthly-columns th:nth-child(${index + 1}), .monthly-columns td:nth-child(${index + 1}) { width: ${width}%; }`
+      )
+      .join("\n    ")}
     th { color: #52606e; font-size: 7px; text-align: left; border-bottom: 1px solid #dce5e1; padding-bottom: 3px; }
     td { color: #34443f; border-bottom: 1px solid #e8eeee; padding: 2px 0; }
-    td:nth-child(3), td:nth-child(4), td:nth-child(5), th:nth-child(3), th:nth-child(4), th:nth-child(5) { text-align: right; }
+    td:nth-child(n+3), th:nth-child(n+3) { text-align: right; }
     dl { display: grid; gap: 4px; margin: 2mm 0 0; }
     dl div { display: flex; justify-content: space-between; gap: 10px; border-bottom: 1px solid rgba(7,58,49,.1); padding-bottom: 4px; }
     dt { color: #6d7b75; font-size: 9.5px; }

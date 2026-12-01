@@ -10,6 +10,19 @@ function numberOrZero(value: unknown) {
   return Number.isFinite(numeric) ? numeric : 0;
 }
 
+function normalizeScheduledContributions(value: unknown) {
+  if (!Array.isArray(value)) return undefined;
+
+  const items = value
+    .map(item => ({
+      date: String((item as Record<string, unknown>)?.date ?? ""),
+      amount: numberOrZero((item as Record<string, unknown>)?.amount)
+    }))
+    .filter(item => /^\d{4}-\d{2}-\d{2}$/.test(item.date) && item.amount > 0);
+
+  return items.length ? items : undefined;
+}
+
 function normalizeRecord(payload: Record<string, unknown>): SimulationHistoryRecord {
   const simulationMode = String(payload.simulationMode ?? "prospect");
 
@@ -23,6 +36,7 @@ function normalizeRecord(payload: Record<string, unknown>): SimulationHistoryRec
     personType: payload.personType ? String(payload.personType) : undefined,
     sourceBalance: numberOrZero(payload.sourceBalance),
     additionalContribution: numberOrZero(payload.additionalContribution),
+    scheduledContributions: normalizeScheduledContributions(payload.scheduledContributions),
     cdiPercentage: numberOrZero(payload.cdiPercentage),
     startDate: String(payload.startDate || ""),
     endDate: String(payload.endDate || ""),

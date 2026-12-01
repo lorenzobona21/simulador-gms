@@ -8,6 +8,7 @@ export type SimulationHistoryRecord = {
   personType?: string;
   sourceBalance: number;
   additionalContribution: number;
+  scheduledContributions?: { date: string; amount: number }[];
   cdiPercentage: number;
   startDate: string;
   endDate: string;
