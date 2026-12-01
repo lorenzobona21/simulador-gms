@@ -323,7 +323,7 @@ function buildPageContent(payload: SimulationPdfPayload, hasLogo: boolean) {
       fillRgb(23, 35, 31),
       textLine(24, metricsTop - 14, "Saldo bruto atual", 7),
       textLine(24, metricsTop - 30, money.format(payload.sourceBalance), 12, "F2"),
-      textLine(24, metricsTop - 76, scheduledContributionsOf(payload).length ? "Novos aportes" : "Novo aporte", 7),
+      textLine(24, metricsTop - 76, (payload.additionalContribution > 0 ? 1 : 0) + scheduledContributionsOf(payload).length > 1 ? "Novos aportes" : "Novo aporte", 7),
       textLine(24, metricsTop - 92, money.format(totalNewContributions(payload)), 12, "F2"),
       fillRgb(109, 123, 117),
       textLine(24, metricsTop - 108, `Base aplicada ${money.format(payload.baseAmount)}`, 7),
@@ -570,10 +570,10 @@ export function buildSimulationPdfHtml(payload: SimulationPdfPayload) {
   const scheduled = scheduledContributionsOf(payload);
   const hasScheduled = scheduled.length > 0;
   const contributionCount = (payload.additionalContribution > 0 ? 1 : 0) + scheduled.length;
-  const contributionNote = hasScheduled
+  const contributionNote = contributionCount > 1
     ? `<small>${contributionCount} ${contributionCount === 1 ? "aporte" : "aportes"} no período</small>`
     : "";
-  const newContributionLabel = hasScheduled ? (payload.isProspect ? "Aportes" : "Novos aportes") : "Novo aporte";
+  const newContributionLabel = contributionCount > 1 ? (payload.isProspect ? "Aportes" : "Novos aportes") : "Novo aporte";
   const newContributionMetric = `<div class="metric"><span>${newContributionLabel}</span><strong>${escapeHtml(money.format(totalNewContributions(payload)))}</strong>${contributionNote}</div>`;
   const capitalMetrics = payload.isProspect
     ? newContributionMetric

@@ -75,6 +75,16 @@ function todayIso() {
   }).format(new Date());
 }
 
+function tomorrowIso() {
+  const [year, month, day] = todayIso().split("-").map(Number);
+  const tomorrow = new Date(year!, month! - 1, day! + 1, 12);
+  return [
+    String(tomorrow.getFullYear()).padStart(4, "0"),
+    String(tomorrow.getMonth() + 1).padStart(2, "0"),
+    String(tomorrow.getDate()).padStart(2, "0")
+  ].join("-");
+}
+
 function projectionLimitIso() {
   return "2027-12-31";
 }
@@ -188,6 +198,7 @@ export function InvestorSimulator({
   const [prospectName, setProspectName] = useState("");
   const [manualBalance, setManualBalance] = useState("");
   const [additionalContribution, setAdditionalContribution] = useState("0");
+  const [firstContributionDate, setFirstContributionDate] = useState(tomorrowIso());
   const [extraContributions, setExtraContributions] = useState<ExtraContributionDraft[]>([]);
   const [cdiPercentage, setCdiPercentage] = useState("160");
   const [cdiCurveValues, setCdiCurveValues] = useState(projectedCdiCurve.map(change => formatRateInput(change.rate)));
@@ -317,11 +328,17 @@ export function InvestorSimulator({
       ? detailedBalance
       : dailyPositionBalance
     : parseAmount(manualBalance);
-  const contribution = parseAmount(isProspect ? manualBalance : additionalContribution);
-  const scheduledContributions: ScheduledContribution[] = extraContributions.map(item => ({
-    date: item.date,
-    amount: parseAmount(item.amount)
-  }));
+  // Potencial cliente: o aporte principal entra na data de aplicação.
+  // Cliente da base: o 1º aporte entra na data escolhida ao lado dele, como os demais aportes.
+  const contribution = isProspect ? parseAmount(manualBalance) : 0;
+  const firstContributionAmount = isProspect ? 0 : parseAmount(additionalContribution);
+  const scheduledContributions: ScheduledContribution[] = [
+    ...(isProspect ? [] : [{ date: firstContributionDate, amount: firstContributionAmount }]),
+    ...extraContributions.map(item => ({
+      date: item.date,
+      amount: parseAmount(item.amount)
+    }))
+  ];
   const appliedScheduledContributions = validScheduledContributions(scheduledContributions, startDate, endDate);
   const scheduledTotal = appliedScheduledContributions.reduce((sum, item) => sum + item.amount, 0);
   const hasScheduledContributions = appliedScheduledContributions.length > 0;
@@ -331,6 +348,7 @@ export function InvestorSimulator({
   const totalNewContributions = contribution + scheduledTotal;
   const contributionCount = (contribution > 0 ? 1 : 0) + appliedScheduledContributions.length;
   const contributionCountLabel = `${contributionCount} ${contributionCount === 1 ? "aporte" : "aportes"} no período`;
+  const hasMultipleContributions = contributionCount > 1;
   const initialAmount = sourceBalance + contribution;
   const baseAmount = initialAmount + scheduledTotal;
   const portfolioWeightedCdi = isProspect ? undefined : selectedInvestor?.weightedCdiPercentage;
@@ -376,6 +394,8 @@ export function InvestorSimulator({
     selectedClientId,
     sourceBalance,
     contribution,
+    additionalContribution,
+    firstContributionDate,
     extraContributions,
     cdiPercentage,
     startDate,
@@ -459,9 +479,15 @@ export function InvestorSimulator({
     setUseCurrentBalance(record.simulationMode !== "prospect");
     setProspectName(record.simulationMode === "prospect" ? record.clientName : "");
     setManualBalance(record.simulationMode === "prospect" ? String(record.additionalContribution).replace(".", ",") : String(record.sourceBalance).replace(".", ","));
-    setAdditionalContribution(String(record.additionalContribution).replace(".", ","));
+    const savedScheduled = record.scheduledContributions ?? [];
+    const firstIsScheduled = record.simulationMode !== "prospect" && record.additionalContribution === 0 && savedScheduled.length > 0;
+    const firstContribution = firstIsScheduled
+      ? savedScheduled[0]!
+      : { amount: record.additionalContribution, date: record.startDate };
+    setAdditionalContribution(formatAmountInput(firstContribution.amount));
+    setFirstContributionDate(firstContribution.date);
     setExtraContributions(
-      (record.scheduledContributions ?? []).map(item => ({
+      (firstIsScheduled ? savedScheduled.slice(1) : savedScheduled).map(item => ({
         id: crypto.randomUUID(),
         amount: formatAmountInput(item.amount),
         date: item.date
@@ -654,7 +680,7 @@ export function InvestorSimulator({
 
   function addExtraContribution() {
     setExtraContributions(current => {
-      const lastDate = current.at(-1)?.date || startDate;
+      const lastDate = current.at(-1)?.date || (isProspect ? startDate : firstContributionDate);
       const nextDate = addMonthsIso(lastDate, 1);
       return [
         ...current,
@@ -687,6 +713,7 @@ export function InvestorSimulator({
     setManualBalance("");
     setAdditionalContribution("0");
     setExtraContributions([]);
+    setFirstContributionDate(tomorrowIso());
     setCdiPercentage("160");
     setCdiCurveValues(projectedCdiCurve.map(change => formatRateInput(change.rate)));
     setStartDateText(formatIsoDateBr(todayIso()));
@@ -1011,13 +1038,28 @@ export function InvestorSimulator({
             </div>
           </label>
 
-          {!isProspect && <label>
-            <span>Novo aporte</span>
-            <div className="input-shell">
-              <small>R$</small>
-              <input value={additionalContribution} onChange={event => setAdditionalContribution(event.target.value)} />
+          {!isProspect && (
+            <div className="first-contribution-row">
+              <label>
+                <span>{extraContributions.length ? "1º aporte" : "Novo aporte"}</span>
+                <div className="input-shell">
+                  <small>R$</small>
+                  <input value={additionalContribution} onChange={event => setAdditionalContribution(event.target.value)} />
+                </div>
+              </label>
+              <label>
+                <span>Data do aporte</span>
+                <input
+                  type="date"
+                  lang="pt-BR"
+                  min={startDate}
+                  max={endDate}
+                  value={firstContributionDate}
+                  onChange={event => setFirstContributionDate(event.target.value)}
+                />
+              </label>
             </div>
-          </label>}
+          )}
 
           <div className="extra-contributions">
             {extraContributions.map((item, index) => (
@@ -1060,7 +1102,9 @@ export function InvestorSimulator({
             </button>
             {extraContributions.length > 0 && (
               <small className="extra-contributions-hint">
-                O 1º aporte entra na data de aplicação. Cada aporte adicional rende a partir da própria data, com IR contado desde ela.
+                {isProspect
+                  ? "O 1º aporte entra na data de aplicação. Cada aporte adicional rende a partir da própria data, com IR contado desde ela."
+                  : "Cada aporte rende a partir da própria data, com IR contado desde ela."}
               </small>
             )}
             {ignoredContributions.length > 0 && (
@@ -1202,9 +1246,9 @@ export function InvestorSimulator({
           <section className={`proposal-metrics ${isProspect ? "proposal-metrics-prospect" : "proposal-metrics-base"}`}>
             {isProspect ? (
               <div>
-                <span>{hasScheduledContributions ? "Aportes" : "Novo aporte"}</span>
+                <span>{hasMultipleContributions ? "Aportes" : "Novo aporte"}</span>
                 <strong>{money.format(totalNewContributions)}</strong>
-                {hasScheduledContributions && <small>{contributionCountLabel}</small>}
+                {hasMultipleContributions && <small>{contributionCountLabel}</small>}
               </div>
             ) : (
               <>
@@ -1213,9 +1257,9 @@ export function InvestorSimulator({
                   <strong>{money.format(sourceBalance)}</strong>
                 </div>
                 <div>
-                  <span>{hasScheduledContributions ? "Novos aportes" : "Novo aporte"}</span>
+                  <span>{hasMultipleContributions ? "Novos aportes" : "Novo aporte"}</span>
                   <strong>{money.format(totalNewContributions)}</strong>
-                  {hasScheduledContributions && <small>{contributionCountLabel}</small>}
+                  {hasMultipleContributions && <small>{contributionCountLabel}</small>}
                 </div>
               </>
             )}

@@ -738,6 +738,13 @@ dt {
   gap: 8px;
 }
 
+.first-contribution-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px;
+  align-items: end;
+  gap: 8px;
+}
+
 .extra-contribution-remove {
   width: 32px;
   height: 38px;
