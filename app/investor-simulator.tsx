@@ -90,7 +90,7 @@ function projectionLimitIso() {
 }
 
 function defaultProjectionEndIso() {
-  return "2026-12-31";
+  return "2027-12-31";
 }
 
 function formatIsoDateBr(value: string) {
@@ -1149,10 +1149,10 @@ export function InvestorSimulator({
           <details className="curve-editor">
             <summary>
               <span>Curva Selic/Copom projetada</span>
-              <small>Reuniões de 2026 e 2027</small>
+              <small>Próximas reuniões do Copom</small>
             </summary>
             <div className="curve-list">
-              {projectedCdiCurve.map((change, index) => (
+              {projectedCdiCurve.map((change, index) => change.date < todayIso() ? null : (
                 <label className="curve-row" key={change.date}>
                   <span>{change.label}</span>
                   <div className="input-shell compact">
