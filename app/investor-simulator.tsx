@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { getPositionFreshness } from "@/src/domain/data-freshness";
-import { CdiComparison } from "./cdi-comparison";
+import { CdiComparisonSection } from "./cdi-comparison";
 import type { SimulationHistoryRecord } from "@/src/domain/simulation-history";
 import {
   averageMonthlyRateInPeriod,
@@ -209,7 +209,7 @@ export function InvestorSimulator({
   const [pdfError, setPdfError] = useState("");
   const [crmSyncMessage, setCrmSyncMessage] = useState("");
   const [crmContextMessage, setCrmContextMessage] = useState("");
-  const [activePanel, setActivePanel] = useState<"simulator" | "comparison" | "admin">("simulator");
+  const [activePanel, setActivePanel] = useState<"simulator" | "admin">("simulator");
   const [savedSimulations, setSavedSimulations] = useState(initialSimulations);
   const [comparisonIds, setComparisonIds] = useState<string[]>([]);
   const [historyMessage, setHistoryMessage] = useState("");
@@ -402,7 +402,7 @@ export function InvestorSimulator({
     startDate,
     endDate
   ]);
-  // Mesmo dinheiro, mesmos aportes e mesmas datas, aplicado a 100% do CDI (página de comparativo).
+  // Mesmo dinheiro, mesmos aportes e mesmas datas, aplicado a 100% do CDI (gráfico comparativo no fim da proposta).
   const benchmarkSimulation = useMemo(
     () =>
       simulateInvestment(
@@ -568,6 +568,11 @@ export function InvestorSimulator({
           dailyPositionBalance: !isProspect && selectedInvestor?.hasDailyPosition ? dailyPositionBalance : undefined,
           additionalContribution: contribution,
           scheduledContributions: appliedScheduledContributions,
+          cdiBenchmark: {
+            grossIncome: benchmarkSimulation.grossIncome,
+            netIncome: benchmarkSimulation.netIncome,
+            monthlyIncome: benchmarkSimulation.monthly.map(month => month.income)
+          },
           baseAmount,
           grossBalance: simulation.grossBalance,
           grossIncome: simulation.grossIncome,
@@ -780,13 +785,6 @@ export function InvestorSimulator({
           onClick={() => setActivePanel("simulator")}
         >
           Simulador
-        </button>
-        <button
-          className={activePanel === "comparison" ? "active" : ""}
-          type="button"
-          onClick={() => setActivePanel("comparison")}
-        >
-          Comparativo com CDI
         </button>
         <button
           className={activePanel === "admin" ? "active" : ""}
@@ -1256,17 +1254,6 @@ export function InvestorSimulator({
           </div>
         </aside>
 
-        {activePanel === "comparison" ? (
-          <CdiComparison
-            clientName={clientName}
-            subtitle={`${personTypeLabel ? `${personTypeLabel} · ` : ""}${date.format(new Date())}`}
-            startDate={startDate}
-            endDate={endDate}
-            simulatedCdiLabel={`${percent.format(combinedWeightedCdi)}% do CDI`}
-            simulation={simulation}
-            benchmark={benchmarkSimulation}
-          />
-        ) : (
         <article className="proposal-sheet">
           <header className="proposal-header">
             <div className="proposal-brand">
@@ -1438,8 +1425,14 @@ export function InvestorSimulator({
               </dl>
             </aside>
           </section>
+
+          <CdiComparisonSection
+            startDate={startDate}
+            gmsCdiLabel={`${percent.format(combinedWeightedCdi)}% do CDI`}
+            simulation={simulation}
+            benchmark={benchmarkSimulation}
+          />
         </article>
-        )}
       </div>
       </>
       )}

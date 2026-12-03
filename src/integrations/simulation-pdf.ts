@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { deflateSync, inflateSync } from "node:zlib";
 import { averageMonthlyRateInPeriod } from "../domain/simulations";
+import { buildComparisonChart, CDI_LINE_COLOR, cumulativeIncome, GMS_LINE_COLOR } from "../domain/cdi-comparison";
 
 type SimulationPdfMonthly = {
   month: string;
@@ -30,6 +31,8 @@ export type SimulationPdfPayload = {
   dailyPositionBalance?: number;
   additionalContribution: number;
   scheduledContributions?: { date: string; amount: number }[];
+  /** Mesmo dinheiro a 100% do CDI, para a página de comparativo. */
+  cdiBenchmark?: { grossIncome: number; netIncome: number; monthlyIncome: number[] };
   baseAmount: number;
   grossBalance?: number;
   grossIncome: number;
@@ -544,6 +547,111 @@ function fileDataUri(path: string, mimeType: string) {
   return `data:${mimeType};base64,${readFileSync(path).toString("base64")}`;
 }
 
+const compactMoney = new Intl.NumberFormat("pt-BR", {
+  style: "currency",
+  currency: "BRL",
+  notation: "compact",
+  maximumFractionDigits: 1
+});
+
+function signedMoney(value: number, format: (value: number) => string) {
+  return `${value >= 0 ? "+" : "−"}\u00a0${format(Math.abs(value))}`;
+}
+
+/** Segunda página do PDF: rendimento acumulado na GMS x 100% do CDI. */
+function buildComparisonPageHtml(payload: SimulationPdfPayload, logoUri: string, generatedDate: string, cdiLabel: string) {
+  const benchmark = payload.cdiBenchmark;
+  if (!benchmark || !payload.monthly.length) return "";
+
+  const chart = buildComparisonChart({
+    startDate: payload.startDate,
+    gmsIncome: cumulativeIncome(payload.monthly),
+    cdiIncome: cumulativeIncome(benchmark.monthlyIncome.map(income => ({ income }))),
+    width: 760,
+    height: 330
+  });
+  const { plot, final } = chart;
+  const middle = (final.yGms + final.yCdi) / 2;
+  const gmsLabelY = Math.min(final.yGms, middle - 22) - 6;
+  const cdiLabelY = Math.max(final.yCdi, middle + 22) + 14;
+  const gmsIncome = payload.grossIncome;
+  const gmsNetIncome = payload.netIncome ?? gmsIncome;
+  const incomeAdvantage = benchmark.grossIncome > 0 ? (gmsIncome / benchmark.grossIncome - 1) * 100 : 0;
+  const netDifference = gmsNetIncome - benchmark.netIncome;
+  const fixed = (value: number) => value.toFixed(1);
+
+  const svg = `
+      <svg class="comparison-svg" viewBox="0 0 ${chart.width} ${chart.height}" role="img" aria-label="Rendimento acumulado na GMS comparado a 100% do CDI">
+        ${chart.ticks
+          .map(
+            tick => `<line x1="${plot.left}" x2="${plot.right}" y1="${fixed(tick.y)}" y2="${fixed(tick.y)}" stroke="#e7eeeb" />
+        <text x="${plot.left - 10}" y="${fixed(tick.y + 4)}" text-anchor="end" class="cmp-axis">${escapeHtml(tick.value === 0 ? "R$ 0" : compactMoney.format(tick.value))}</text>`
+          )
+          .join("\n        ")}
+        ${chart.xLabels
+          .map(label => `<text x="${fixed(label.x)}" y="${chart.height - 12}" text-anchor="middle" class="cmp-axis">${escapeHtml(label.label)}</text>`)
+          .join("\n        ")}
+        <path d="${chart.gapPath}" fill="${GMS_LINE_COLOR}" fill-opacity="0.16" />
+        <path d="${chart.cdiPath}" fill="none" stroke="${CDI_LINE_COLOR}" stroke-width="2" stroke-dasharray="6 5" stroke-linejoin="round" />
+        <path d="${chart.gmsPath}" fill="none" stroke="${GMS_LINE_COLOR}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" />
+        <circle cx="${fixed(final.x)}" cy="${fixed(final.yCdi)}" r="4.5" fill="${CDI_LINE_COLOR}" stroke="#fff" stroke-width="2" />
+        <circle cx="${fixed(final.x)}" cy="${fixed(final.yGms)}" r="5" fill="${GMS_LINE_COLOR}" stroke="#fff" stroke-width="2" />
+        <path d="M${fixed(final.x + 12)},${fixed(final.yGms)} h6 V${fixed(final.yCdi)} h-6 M${fixed(final.x + 18)},${fixed(middle)} h6" fill="none" stroke="#8a5a05" stroke-width="1.5" />
+        <text x="${fixed(final.x + 30)}" y="${fixed(middle + 1)}" class="cmp-gap">${escapeHtml(signedMoney(final.difference, value => compactMoney.format(value)))}</text>
+        <text x="${fixed(final.x + 30)}" y="${fixed(middle + 15)}" class="cmp-caption">a mais na GMS</text>
+        <text x="${fixed(final.x + 12)}" y="${fixed(gmsLabelY)}" class="cmp-end">GMS · ${escapeHtml(compactMoney.format(final.gms))}</text>
+        <text x="${fixed(final.x + 12)}" y="${fixed(cdiLabelY)}" class="cmp-end muted">100% CDI · ${escapeHtml(compactMoney.format(final.cdi))}</text>
+      </svg>`;
+
+  return `
+  <main class="page comparison-page">
+    <header class="header">
+      <div class="brand">
+        <img src="${logoUri}" alt="GMS Securitizadora" />
+        <div>
+          <strong>GMS SECURITIZADORA</strong>
+          <span>Simulação de investimento</span>
+        </div>
+      </div>
+      <div class="prepared">
+        <span>Preparado para</span>
+        <strong>${escapeHtml(payload.clientName)}</strong>
+        <span>${escapeHtml(generatedDate)}</span>
+      </div>
+    </header>
+
+    <section class="chart-section comparison-section">
+      <div class="section-head">
+        <div><span class="eyebrow">COMPARATIVO</span><h1>GMS × 100% do CDI</h1></div>
+        <b class="pill">Rendimento acumulado</b>
+      </div>
+      <div class="cmp-stats">
+        <div><span>Na GMS · ${escapeHtml(cdiLabel)} do CDI</span><strong>${escapeHtml(money.format(gmsIncome))}</strong></div>
+        <div><span>A 100% do CDI</span><strong>${escapeHtml(money.format(benchmark.grossIncome))}</strong></div>
+        <div class="cmp-gain">
+          <span>A mais na GMS</span>
+          <strong>${escapeHtml(signedMoney(final.difference, value => money.format(value)))}</strong>
+          <small>${escapeHtml(formatPercent(incomeAdvantage))} a mais de rendimento · líquido de IR: ${escapeHtml(signedMoney(netDifference, value => money.format(value)))}</small>
+        </div>
+      </div>
+      <div class="cmp-legend">
+        <span><i style="background:${GMS_LINE_COLOR}"></i>GMS (${escapeHtml(cdiLabel)} do CDI)</span>
+        <span><i class="dashed" style="border-color:${CDI_LINE_COLOR}"></i>100% do CDI</span>
+        <span><i class="gap"></i>Diferença a favor da GMS</span>
+      </div>
+      ${svg}
+      <p class="cmp-note">Mesmo valor, mesmos aportes e mesmas datas nos dois casos, com a mesma curva de CDI projetada. A única diferença é a taxa.</p>
+    </section>
+
+    <footer class="footer">
+      <strong>Informações importantes</strong>
+      Comparativo meramente ilustrativo, calculado com as mesmas premissas da simulação. Não representa garantia de rentabilidade,
+      oferta ou recomendação de investimento.
+      <div class="footer-row"><span>GMS Securitizadora</span><span>Documento gerado em ${escapeHtml(generatedDate)}</span></div>
+    </footer>
+  </main>`;
+}
+
 export function buildSimulationPdfHtml(payload: SimulationPdfPayload) {
   const generatedDate = formatIsoDateBr(payload.generatedAt.slice(0, 10));
   const monthlyRows = payload.monthly;
@@ -801,6 +909,27 @@ export function buildSimulationPdfHtml(payload: SimulationPdfPayload) {
     .footer { margin-top: 4mm; padding: 3mm 4mm; background: rgba(255,255,255,.9); border: 1px solid #d7e3dd; border-radius: 8px; color: #52606e; font-size: 8px; line-height: 1.35; }
     .footer strong { display: block; margin-bottom: 1mm; color: #34443f; font-size: 10px; }
     .footer-row { display: flex; justify-content: space-between; margin-top: 2mm; padding-top: 2mm; border-top: 1px solid #dce5e1; color: #6d7b75; }
+    .comparison-page { break-before: page; page-break-before: always; }
+    .comparison-section { break-inside: avoid; }
+    .cmp-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3mm; margin-top: 2mm; }
+    .cmp-stats > div { display: grid; gap: 4px; align-content: start; padding: 3.5mm 4mm; border: 1px solid #dce5e1; border-radius: 8px; background: #fff; }
+    .cmp-stats span, .cmp-stats small { color: #6d7b75; font-size: 9.5px; line-height: 1.4; }
+    .cmp-stats strong { color: #172536; font-size: 15px; }
+    .cmp-stats .cmp-gain { border-color: transparent; background: linear-gradient(112deg, #073a31 0%, #0a4438 56%, #315a2f 100%); }
+    .cmp-stats .cmp-gain span, .cmp-stats .cmp-gain small { color: #d8e4df; }
+    .cmp-stats .cmp-gain strong { color: #ffd48a; font-family: "Playfair Display", Georgia, serif; font-size: 19px; }
+    .cmp-legend { display: flex; flex-wrap: wrap; gap: 5mm; margin: 5mm 0 2mm; color: #172536; font-size: 9.5px; font-weight: 700; }
+    .cmp-legend span { display: flex; align-items: center; gap: 2mm; }
+    .cmp-legend i { display: inline-block; width: 6mm; height: 3px; border-radius: 2px; }
+    .cmp-legend i.dashed { height: 0; border-top: 2px dashed; border-radius: 0; background: none; }
+    .cmp-legend i.gap { width: 4.5mm; height: 3.2mm; border-radius: 2px; background: rgba(194,122,6,.16); }
+    .comparison-svg { display: block; width: 100%; height: auto; overflow: visible; font-family: "DM Sans", Arial, sans-serif; }
+    .cmp-axis { fill: #6d7b75; font-size: 11px; }
+    .cmp-gap { fill: #8a5a05; font-size: 15px; font-weight: 800; }
+    .cmp-caption { fill: #6d7b75; font-size: 10.5px; }
+    .cmp-end { fill: #172536; font-size: 11px; font-weight: 800; }
+    .cmp-end.muted { fill: #52606e; font-weight: 700; }
+    .cmp-note { margin: 3mm 0 0; color: #6d7b75; font-size: 9px; }
   </style>
 </head>
 <body>
@@ -888,6 +1017,7 @@ export function buildSimulationPdfHtml(payload: SimulationPdfPayload) {
       <div class="footer-row"><span>GMS Securitizadora</span><span>Documento gerado em ${escapeHtml(generatedDate)}</span></div>
     </footer>
   </main>
+  ${buildComparisonPageHtml(payload, logoUri, generatedDate, cdiLabel)}
 </body>
 </html>`;
 }

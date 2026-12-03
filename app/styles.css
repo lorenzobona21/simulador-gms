@@ -1603,52 +1603,71 @@ td {
   }
 }
 
-/* Página "Comparativo com CDI" */
-.comparison-hero {
+/* Comparativo GMS x 100% do CDI (fim da proposta) */
+.proposal-comparison {
+  padding: 32px;
+  border-top: 1px solid var(--line);
+}
+
+.proposal-comparison h3 {
+  margin: 4px 0 0;
+}
+
+.comparison-stats {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 24px;
-  padding: 30px 34px;
-  color: #fff;
-  background:
-    radial-gradient(circle at 85% 20%, rgba(240, 160, 15, .24), transparent 30%),
-    linear-gradient(120deg, var(--green-deep), var(--green));
+  gap: 12px;
+  margin-top: 18px;
 }
 
-.comparison-hero > div {
+.comparison-stats > div {
   display: grid;
-  gap: 7px;
+  gap: 5px;
   align-content: start;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
 }
 
-.comparison-hero > div + div {
-  padding-left: 24px;
-  border-left: 1px solid rgba(255, 255, 255, .2);
-}
-
-.comparison-hero span,
-.comparison-hero small {
-  color: #d8e4df;
+.comparison-stats span {
+  color: var(--muted);
   font-size: 11px;
+}
+
+.comparison-stats strong {
+  color: #172536;
+  font-size: 19px;
+  line-height: 1.15;
+}
+
+.comparison-stats small {
+  color: #52606e;
+  font-size: 10.5px;
   line-height: 1.45;
 }
 
-.comparison-hero strong {
-  color: #fff;
-  font-family: "Playfair Display", Georgia, serif;
-  font-size: 26px;
-  line-height: 1.1;
+.comparison-stats .comparison-gain {
+  border-color: transparent;
+  background: linear-gradient(120deg, var(--green-deep), var(--green));
 }
 
-.comparison-hero .comparison-difference strong {
+.comparison-stats .comparison-gain span,
+.comparison-stats .comparison-gain small {
+  color: #d8e4df;
+}
+
+.comparison-stats .comparison-gain strong {
   color: #ffd48a;
+  font-family: "Playfair Display", Georgia, serif;
+  font-size: 24px;
 }
 
 .comparison-legend {
   display: flex;
   flex-wrap: wrap;
   gap: 18px;
-  margin: 14px 0 6px;
+  margin: 18px 0 4px;
   padding: 0;
   list-style: none;
   color: #172536;
@@ -1674,6 +1693,13 @@ td {
   border-top: 2px dashed;
   border-radius: 0;
   background: none;
+}
+
+.comparison-legend i.gap {
+  width: 16px;
+  height: 12px;
+  border-radius: 3px;
+  background: rgba(194, 122, 6, .16);
 }
 
 .line-chart svg {
@@ -1704,15 +1730,32 @@ td {
   cursor: crosshair;
 }
 
+.line-chart .gap-bracket {
+  fill: none;
+  stroke: #8a5a05;
+  stroke-width: 1.5;
+}
+
+.line-chart .gap-value {
+  fill: #8a5a05;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.line-chart .gap-caption {
+  fill: #6d7b75;
+  font-size: 10.5px;
+}
+
 .line-chart .end-label {
   fill: #172536;
   font-size: 11px;
   font-weight: 800;
 }
 
-.line-chart .end-value {
+.line-chart .end-label.muted {
   fill: #52606e;
-  font-size: 11px;
+  font-weight: 700;
 }
 
 .line-chart .chart-tooltip rect {
@@ -1726,37 +1769,25 @@ td {
   font-size: 11px;
 }
 
-.line-chart .chart-tooltip .tooltip-title {
+.line-chart .chart-tooltip .tooltip-title,
+.line-chart .chart-tooltip .tooltip-value {
   fill: #172536;
   font-weight: 800;
 }
 
-.line-chart .chart-tooltip .tooltip-value {
-  fill: #172536;
-  font-weight: 700;
-}
-
-.comparison-sheet .monthly-table td:nth-child(n+2),
-.comparison-sheet .monthly-table th:nth-child(n+2) {
-  text-align: right;
-}
-
-.comparison-note p {
-  margin: 12px 0 0;
-  color: #34443f;
-  font-size: 12px;
-  line-height: 1.6;
+.comparison-note {
+  margin: 10px 0 0;
+  color: #6d7b75;
+  font-size: 10.5px;
+  line-height: 1.5;
 }
 
 @media (max-width: 720px) {
-  .comparison-hero {
-    grid-template-columns: 1fr;
-    padding: 24px;
+  .proposal-comparison {
+    padding: 22px;
   }
 
-  .comparison-hero > div + div {
-    padding: 16px 0 0;
-    border-left: 0;
-    border-top: 1px solid rgba(255, 255, 255, .2);
+  .comparison-stats {
+    grid-template-columns: 1fr;
   }
 }
