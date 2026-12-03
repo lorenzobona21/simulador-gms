@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { getPositionFreshness } from "@/src/domain/data-freshness";
+import { CdiComparison } from "./cdi-comparison";
 import type { SimulationHistoryRecord } from "@/src/domain/simulation-history";
 import {
   averageMonthlyRateInPeriod,
@@ -208,7 +209,7 @@ export function InvestorSimulator({
   const [pdfError, setPdfError] = useState("");
   const [crmSyncMessage, setCrmSyncMessage] = useState("");
   const [crmContextMessage, setCrmContextMessage] = useState("");
-  const [activePanel, setActivePanel] = useState<"simulator" | "admin">("simulator");
+  const [activePanel, setActivePanel] = useState<"simulator" | "comparison" | "admin">("simulator");
   const [savedSimulations, setSavedSimulations] = useState(initialSimulations);
   const [comparisonIds, setComparisonIds] = useState<string[]>([]);
   const [historyMessage, setHistoryMessage] = useState("");
@@ -401,6 +402,38 @@ export function InvestorSimulator({
     startDate,
     endDate
   ]);
+  // Mesmo dinheiro, mesmos aportes e mesmas datas, aplicado a 100% do CDI (página de comparativo).
+  const benchmarkSimulation = useMemo(
+    () =>
+      simulateInvestment(
+        {
+          id: "cdi-benchmark",
+          clientId: selectedClientId || "manual",
+          title: "100% do CDI",
+          sourceBalance: canUseDetailedSubscriptions ? detailedBalance : sourceBalance,
+          additionalContribution: contribution,
+          scheduledContributions: appliedScheduledContributions,
+          cdiPercentage: 100,
+          startDate,
+          endDate,
+          status: "draft"
+        },
+        cdiCurve
+      ),
+    [
+      canUseDetailedSubscriptions,
+      cdiCurveValues,
+      detailedBalance,
+      selectedClientId,
+      sourceBalance,
+      contribution,
+      additionalContribution,
+      firstContributionDate,
+      extraContributions,
+      startDate,
+      endDate
+    ]
+  );
   const chartValues = simulation.monthly.map(month => month.closing);
   const minChartValue = Math.min(initialAmount, ...chartValues);
   const maxChartValue = Math.max(baseAmount, ...chartValues, 1);
@@ -747,6 +780,13 @@ export function InvestorSimulator({
           onClick={() => setActivePanel("simulator")}
         >
           Simulador
+        </button>
+        <button
+          className={activePanel === "comparison" ? "active" : ""}
+          type="button"
+          onClick={() => setActivePanel("comparison")}
+        >
+          Comparativo com CDI
         </button>
         <button
           className={activePanel === "admin" ? "active" : ""}
@@ -1216,6 +1256,17 @@ export function InvestorSimulator({
           </div>
         </aside>
 
+        {activePanel === "comparison" ? (
+          <CdiComparison
+            clientName={clientName}
+            subtitle={`${personTypeLabel ? `${personTypeLabel} · ` : ""}${date.format(new Date())}`}
+            startDate={startDate}
+            endDate={endDate}
+            simulatedCdiLabel={`${percent.format(combinedWeightedCdi)}% do CDI`}
+            simulation={simulation}
+            benchmark={benchmarkSimulation}
+          />
+        ) : (
         <article className="proposal-sheet">
           <header className="proposal-header">
             <div className="proposal-brand">
@@ -1388,6 +1439,7 @@ export function InvestorSimulator({
             </aside>
           </section>
         </article>
+        )}
       </div>
       </>
       )}
