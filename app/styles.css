@@ -1791,3 +1791,9 @@ td {
     grid-template-columns: 1fr;
   }
 }
+
+.field-hint {
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.4;
+}

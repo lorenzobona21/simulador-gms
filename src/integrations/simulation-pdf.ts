@@ -31,8 +31,8 @@ export type SimulationPdfPayload = {
   dailyPositionBalance?: number;
   additionalContribution: number;
   scheduledContributions?: { date: string; amount: number }[];
-  /** Mesmo dinheiro a 100% do CDI, para a página de comparativo. */
-  cdiBenchmark?: { grossIncome: number; netIncome: number; monthlyIncome: number[] };
+  /** Mesmo dinheiro à taxa de comparação (padrão 100% do CDI), para a página de comparativo. */
+  cdiBenchmark?: { cdiPercentage?: number; grossIncome: number; netIncome: number; monthlyIncome: number[] };
   baseAmount: number;
   grossBalance?: number;
   grossIncome: number;
@@ -558,10 +558,13 @@ function signedMoney(value: number, format: (value: number) => string) {
   return `${value >= 0 ? "+" : "−"}\u00a0${format(Math.abs(value))}`;
 }
 
-/** Segunda página do PDF: rendimento acumulado na GMS x 100% do CDI. */
+/** Segunda página do PDF: rendimento acumulado na GMS x taxa de comparação (padrão 100% do CDI). */
 function buildComparisonPageHtml(payload: SimulationPdfPayload, logoUri: string, generatedDate: string, cdiLabel: string) {
   const benchmark = payload.cdiBenchmark;
   if (!benchmark || !payload.monthly.length) return "";
+  const comparisonPercent = benchmark.cdiPercentage && benchmark.cdiPercentage > 0 ? benchmark.cdiPercentage : 100;
+  const comparisonLabel = `${new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 }).format(comparisonPercent)}% do CDI`;
+  const comparisonShort = comparisonLabel.replace(" do CDI", " CDI");
 
   const chart = buildComparisonChart({
     startDate: payload.startDate,
@@ -581,7 +584,7 @@ function buildComparisonPageHtml(payload: SimulationPdfPayload, logoUri: string,
   const fixed = (value: number) => value.toFixed(1);
 
   const svg = `
-      <svg class="comparison-svg" viewBox="0 0 ${chart.width} ${chart.height}" role="img" aria-label="Rendimento acumulado na GMS comparado a 100% do CDI">
+      <svg class="comparison-svg" viewBox="0 0 ${chart.width} ${chart.height}" role="img" aria-label="Rendimento acumulado na GMS comparado a ${escapeHtml(comparisonLabel)}">
         ${chart.ticks
           .map(
             tick => `<line x1="${plot.left}" x2="${plot.right}" y1="${fixed(tick.y)}" y2="${fixed(tick.y)}" stroke="#e7eeeb" />
@@ -600,7 +603,7 @@ function buildComparisonPageHtml(payload: SimulationPdfPayload, logoUri: string,
         <text x="${fixed(final.x + 30)}" y="${fixed(middle + 1)}" class="cmp-gap">${escapeHtml(signedMoney(final.difference, value => compactMoney.format(value)))}</text>
         <text x="${fixed(final.x + 30)}" y="${fixed(middle + 15)}" class="cmp-caption">a mais na GMS</text>
         <text x="${fixed(final.x + 12)}" y="${fixed(gmsLabelY)}" class="cmp-end">GMS · ${escapeHtml(compactMoney.format(final.gms))}</text>
-        <text x="${fixed(final.x + 12)}" y="${fixed(cdiLabelY)}" class="cmp-end muted">100% CDI · ${escapeHtml(compactMoney.format(final.cdi))}</text>
+        <text x="${fixed(final.x + 12)}" y="${fixed(cdiLabelY)}" class="cmp-end muted">${escapeHtml(comparisonShort)} · ${escapeHtml(compactMoney.format(final.cdi))}</text>
       </svg>`;
 
   return `
@@ -622,12 +625,12 @@ function buildComparisonPageHtml(payload: SimulationPdfPayload, logoUri: string,
 
     <section class="chart-section comparison-section">
       <div class="section-head">
-        <div><span class="eyebrow">COMPARATIVO</span><h1>GMS × 100% do CDI</h1></div>
+        <div><span class="eyebrow">COMPARATIVO</span><h1>GMS × ${escapeHtml(comparisonLabel)}</h1></div>
         <b class="pill">Rendimento acumulado</b>
       </div>
       <div class="cmp-stats">
         <div><span>Na GMS · ${escapeHtml(cdiLabel)} do CDI</span><strong>${escapeHtml(money.format(gmsIncome))}</strong></div>
-        <div><span>A 100% do CDI</span><strong>${escapeHtml(money.format(benchmark.grossIncome))}</strong></div>
+        <div><span>A ${escapeHtml(comparisonLabel)}</span><strong>${escapeHtml(money.format(benchmark.grossIncome))}</strong></div>
         <div class="cmp-gain">
           <span>A mais na GMS</span>
           <strong>${escapeHtml(signedMoney(final.difference, value => money.format(value)))}</strong>
@@ -636,7 +639,7 @@ function buildComparisonPageHtml(payload: SimulationPdfPayload, logoUri: string,
       </div>
       <div class="cmp-legend">
         <span><i style="background:${GMS_LINE_COLOR}"></i>GMS (${escapeHtml(cdiLabel)} do CDI)</span>
-        <span><i class="dashed" style="border-color:${CDI_LINE_COLOR}"></i>100% do CDI</span>
+        <span><i class="dashed" style="border-color:${CDI_LINE_COLOR}"></i>${escapeHtml(comparisonLabel)}</span>
         <span><i class="gap"></i>Diferença a favor da GMS</span>
       </div>
       ${svg}

@@ -17,6 +17,8 @@ type ComparisonResult = {
 type CdiComparisonSectionProps = {
   startDate: string;
   gmsCdiLabel: string;
+  /** Taxa de comparação, ex.: "100% do CDI". */
+  comparisonCdiLabel?: string;
   simulation: ComparisonResult;
   benchmark: ComparisonResult;
 };
@@ -34,8 +36,15 @@ function signed(value: number, format: (value: number) => string) {
   return `${value >= 0 ? "+" : "−"}\u00a0${format(Math.abs(value))}`;
 }
 
-/** Seção final da apresentação: rendimento acumulado na GMS comparado a 100% do CDI. */
-export function CdiComparisonSection({ startDate, gmsCdiLabel, simulation, benchmark }: CdiComparisonSectionProps) {
+/** Seção final da apresentação: rendimento acumulado na GMS comparado à taxa escolhida (padrão 100% do CDI). */
+export function CdiComparisonSection({
+  startDate,
+  gmsCdiLabel,
+  comparisonCdiLabel = "100% do CDI",
+  simulation,
+  benchmark
+}: CdiComparisonSectionProps) {
+  const comparisonShort = comparisonCdiLabel.replace(" do CDI", " CDI");
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const chart = buildComparisonChart({
     startDate,
@@ -61,7 +70,7 @@ export function CdiComparisonSection({ startDate, gmsCdiLabel, simulation, bench
       <div className="section-title-row">
         <div>
           <span className="eyebrow">COMPARATIVO</span>
-          <h3>GMS × 100% do CDI</h3>
+          <h3>GMS × {comparisonCdiLabel}</h3>
         </div>
         <b>Rendimento acumulado</b>
       </div>
@@ -72,7 +81,7 @@ export function CdiComparisonSection({ startDate, gmsCdiLabel, simulation, bench
           <strong>{money.format(simulation.grossIncome)}</strong>
         </div>
         <div>
-          <span>A 100% do CDI</span>
+          <span>A {comparisonCdiLabel}</span>
           <strong>{money.format(benchmark.grossIncome)}</strong>
         </div>
         <div className="comparison-gain">
@@ -86,7 +95,7 @@ export function CdiComparisonSection({ startDate, gmsCdiLabel, simulation, bench
 
       <ul className="comparison-legend" aria-label="Legenda">
         <li><i style={{ background: GMS_LINE_COLOR }} />GMS ({gmsCdiLabel})</li>
-        <li><i className="dashed" style={{ borderColor: CDI_LINE_COLOR }} />100% do CDI</li>
+        <li><i className="dashed" style={{ borderColor: CDI_LINE_COLOR }} />{comparisonCdiLabel}</li>
         <li><i className="gap" />Diferença a favor da GMS</li>
       </ul>
 
@@ -94,7 +103,7 @@ export function CdiComparisonSection({ startDate, gmsCdiLabel, simulation, bench
         <svg
           viewBox={`0 0 ${chart.width} ${chart.height}`}
           role="img"
-          aria-label={`Rendimento acumulado: GMS ${money.format(final.gms)}, 100% do CDI ${money.format(final.cdi)}, diferença ${money.format(final.difference)}.`}
+          aria-label={`Rendimento acumulado: GMS ${money.format(final.gms)}, ${comparisonCdiLabel} ${money.format(final.cdi)}, diferença ${money.format(final.difference)}.`}
           onMouseLeave={() => setHoverIndex(null)}
         >
           {chart.ticks.map(tick => (
@@ -126,7 +135,7 @@ export function CdiComparisonSection({ startDate, gmsCdiLabel, simulation, bench
           <text className="gap-value" x={final.x + 30} y={middle + 1}>{signed(final.difference, value => compactMoney.format(value))}</text>
           <text className="gap-caption" x={final.x + 30} y={middle + 15}>a mais na GMS</text>
           <text className="end-label" x={final.x + 12} y={gmsLabelY}>GMS · {compactMoney.format(final.gms)}</text>
-          <text className="end-label muted" x={final.x + 12} y={cdiLabelY}>100% CDI · {compactMoney.format(final.cdi)}</text>
+          <text className="end-label muted" x={final.x + 12} y={cdiLabelY}>{comparisonShort} · {compactMoney.format(final.cdi)}</text>
 
           {hover && (
             <>
@@ -157,7 +166,7 @@ export function CdiComparisonSection({ startDate, gmsCdiLabel, simulation, bench
               <text x={26} y={41}>GMS</text>
               <text x={tooltipWidth - 12} y={41} textAnchor="end" className="tooltip-value">{money.format(hover.gms)}</text>
               <circle cx={16} cy={56} r={4} fill={CDI_LINE_COLOR} />
-              <text x={26} y={60}>100% CDI</text>
+              <text x={26} y={60}>{comparisonShort}</text>
               <text x={tooltipWidth - 12} y={60} textAnchor="end" className="tooltip-value">{money.format(hover.cdi)}</text>
               <text x={12} y={79}>Diferença</text>
               <text x={tooltipWidth - 12} y={79} textAnchor="end" className="tooltip-value">

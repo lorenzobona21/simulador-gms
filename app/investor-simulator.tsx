@@ -58,6 +58,7 @@ const percent = new Intl.NumberFormat("pt-BR", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2
 });
+const shortPercent = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 });
 
 const date = new Intl.DateTimeFormat("pt-BR");
 
@@ -202,6 +203,7 @@ export function InvestorSimulator({
   const [firstContributionDate, setFirstContributionDate] = useState(tomorrowIso());
   const [extraContributions, setExtraContributions] = useState<ExtraContributionDraft[]>([]);
   const [cdiPercentage, setCdiPercentage] = useState("160");
+  const [comparisonCdiPercentage, setComparisonCdiPercentage] = useState("100");
   const [cdiCurveValues, setCdiCurveValues] = useState(projectedCdiCurve.map(change => formatRateInput(change.rate)));
   const [startDateText, setStartDateText] = useState(formatIsoDateBr(todayIso()));
   const [endDateText, setEndDateText] = useState(formatIsoDateBr(defaultProjectionEndIso()));
@@ -402,18 +404,20 @@ export function InvestorSimulator({
     startDate,
     endDate
   ]);
-  // Mesmo dinheiro, mesmos aportes e mesmas datas, aplicado a 100% do CDI (gráfico comparativo no fim da proposta).
+  // Mesmo dinheiro, mesmos aportes e mesmas datas, aplicado à taxa de comparação (padrão 100% do CDI).
+  const comparisonRate = parseDecimal(comparisonCdiPercentage) > 0 ? parseDecimal(comparisonCdiPercentage) : 100;
+  const comparisonCdiLabel = `${shortPercent.format(comparisonRate)}% do CDI`;
   const benchmarkSimulation = useMemo(
     () =>
       simulateInvestment(
         {
           id: "cdi-benchmark",
           clientId: selectedClientId || "manual",
-          title: "100% do CDI",
+          title: comparisonCdiLabel,
           sourceBalance: canUseDetailedSubscriptions ? detailedBalance : sourceBalance,
           additionalContribution: contribution,
           scheduledContributions: appliedScheduledContributions,
-          cdiPercentage: 100,
+          cdiPercentage: comparisonRate,
           startDate,
           endDate,
           status: "draft"
@@ -431,7 +435,8 @@ export function InvestorSimulator({
       firstContributionDate,
       extraContributions,
       startDate,
-      endDate
+      endDate,
+      comparisonRate
     ]
   );
   const chartValues = simulation.monthly.map(month => month.closing);
@@ -569,6 +574,7 @@ export function InvestorSimulator({
           additionalContribution: contribution,
           scheduledContributions: appliedScheduledContributions,
           cdiBenchmark: {
+            cdiPercentage: comparisonRate,
             grossIncome: benchmarkSimulation.grossIncome,
             netIncome: benchmarkSimulation.netIncome,
             monthlyIncome: benchmarkSimulation.monthly.map(month => month.income)
@@ -753,6 +759,7 @@ export function InvestorSimulator({
     setExtraContributions([]);
     setFirstContributionDate(tomorrowIso());
     setCdiPercentage("160");
+    setComparisonCdiPercentage("100");
     setCdiCurveValues(projectedCdiCurve.map(change => formatRateInput(change.rate)));
     setStartDateText(formatIsoDateBr(todayIso()));
     setEndDateText(formatIsoDateBr(defaultProjectionEndIso()));
@@ -1184,6 +1191,19 @@ export function InvestorSimulator({
             </label>
           </div>
 
+          <label>
+            <span>Comparar com</span>
+            <div className="input-shell">
+              <input
+                value={comparisonCdiPercentage}
+                inputMode="decimal"
+                onChange={event => setComparisonCdiPercentage(event.target.value)}
+              />
+              <small>% do CDI</small>
+            </div>
+            <small className="field-hint">Taxa usada no gráfico comparativo do fim da proposta.</small>
+          </label>
+
           <details className="curve-editor">
             <summary>
               <span>Curva Selic/Copom projetada</span>
@@ -1427,6 +1447,7 @@ export function InvestorSimulator({
           </section>
 
           <CdiComparisonSection
+            comparisonCdiLabel={comparisonCdiLabel}
             startDate={startDate}
             gmsCdiLabel={`${percent.format(combinedWeightedCdi)}% do CDI`}
             simulation={simulation}
